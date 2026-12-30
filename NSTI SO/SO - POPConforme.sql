@@ -13,6 +13,7 @@ DECLARE @ToEpoch   int = DATEDIFF(SECOND, '1970-01-01', @To);
 DECLARE @NUCLEO_SO varbinary(16) = 0x193E44F2390FF543BB8E98A6C238914C;
 
 DECLARE @URL      nvarchar(200)  = N'https://contas.tcu.gov.br/wikiti/index.php?title=';
+DECLARE @URL_SP   nvarchar(200)  = N'https://tcucloud.sharepoint.com/sites/WikiTI/SitePages/';
 DECLARE @AnexoSep nvarchar(10)   = N'; ';
 
 --------------------------------------------------------------------------------
@@ -119,17 +120,17 @@ CREATE TABLE #AX_URL (
 IF @att_tbl IS NOT NULL AND OBJECT_ID('dbo.usp_lrel_attachments_requests') IS NOT NULL
 BEGIN
   DECLARE @selectAnexo nvarchar(max) =
-    N'CASE WHEN ' + @nameExpr + N' LIKE @URL + ''%'' THEN ' + @nameExpr + N' ELSE NULL END';
+    N'CASE WHEN ' + @nameExpr + N' LIKE @URL + ''%'' OR ' + @nameExpr + N' LIKE @URL_SP + ''%'' THEN ' + @nameExpr + N' ELSE NULL END';
 
   DECLARE @urlPred nvarchar(max) =
-    N'(' + @nameExpr + N' LIKE @URL + ''%''';
+    N'(' + @nameExpr + N' LIKE @URL + ''%'' OR ' + @nameExpr + N' LIKE @URL_SP + ''%''';
 
   IF @ltxtExpr <> N'NULL'
   BEGIN
     SET @selectAnexo =
-      N'COALESCE(' + @selectAnexo + N', CASE WHEN ' + @ltxtExpr + N' LIKE @URL + ''%'' THEN ' + @ltxtExpr + N' ELSE NULL END)';
+      N'COALESCE(' + @selectAnexo + N', CASE WHEN ' + @ltxtExpr + N' LIKE @URL + ''%'' OR ' + @ltxtExpr + N' LIKE @URL_SP + ''%'' THEN ' + @ltxtExpr + N' ELSE NULL END)';
     SET @urlPred =
-      @urlPred + N' OR (' + @ltxtExpr + N' LIKE @URL + ''%'')';
+      @urlPred + N' OR (' + @ltxtExpr + N' LIKE @URL + ''%'' OR ' + @ltxtExpr + N' LIKE @URL_SP + ''%'')';
   END
   SET @urlPred = @urlPred + N')';
 
@@ -163,9 +164,16 @@ BEGIN
 
   EXEC sp_executesql
     @sql,
-    N'@URL nvarchar(200)',
-    @URL=@URL;
+    N'@URL nvarchar(200), @URL_SP nvarchar(200)',
+    @URL=@URL, @URL_SP=@URL_SP;
 END;
+
+-- Links do SharePoint: remove parametros (?...), ancora (#...) e a extensao .aspx
+UPDATE #AX_URL
+SET Anexo = REPLACE(
+      LEFT(Anexo, LEN(@URL_SP) + PATINDEX('%[?#]%', SUBSTRING(Anexo, LEN(@URL_SP) + 1, 4000) + N'?') - 1),
+      N'.aspx', N'')
+WHERE Anexo LIKE @URL_SP + N'%';
 
 CREATE INDEX IX_AX_URL_Chamado ON #AX_URL(Chamado) INCLUDE (Anexo);
 
@@ -174,7 +182,7 @@ CREATE INDEX IX_AX_URL_Chamado ON #AX_URL(Chamado) INCLUDE (Anexo);
 --------------------------------------------------------------------------------
 IF OBJECT_ID('tempdb..#TITLE_MAP') IS NOT NULL DROP TABLE #TITLE_MAP;
 CREATE TABLE #TITLE_MAP (
-  Anexo      nvarchar(4000) COLLATE DATABASE_DEFAULT NOT NULL PRIMARY KEY,
+  Anexo      nvarchar(4000) COLLATE DATABASE_DEFAULT NOT NULL, -- sem PK/indice: link pode passar de 900 bytes
   TitleHuman nvarchar(4000) COLLATE DATABASE_DEFAULT NULL
 );
 
@@ -185,7 +193,7 @@ FROM #AX_URL ax;
 UPDATE tm
 SET TitleHuman = NULLIF(LTRIM(RTRIM(s13.x)), N'')
 FROM #TITLE_MAP tm
-CROSS APPLY (SELECT x = REPLACE(tm.Anexo, @URL, N'')) s0
+CROSS APPLY (SELECT x = REPLACE(REPLACE(tm.Anexo, @URL, N''), @URL_SP, N'')) s0
 CROSS APPLY (SELECT x = REPLACE(REPLACE(REPLACE(s0.x, N'+', N' '), N'_', N' '), N'%20', N' ')) s1
 CROSS APPLY (SELECT x = REPLACE(s1.x,  N'%2D', N'-')) s1h
 CROSS APPLY (SELECT x = REPLACE(s1h.x, N'%27', N'''')) s1i
@@ -222,15 +230,13 @@ CROSS APPLY (SELECT pCut =
 CROSS APPLY (SELECT x = CASE WHEN cut.pCut IS NOT NULL THEN LEFT(s9.x, cut.pCut - 1) ELSE s9.x END) s10
 CROSS APPLY (SELECT x = REPLACE(REPLACE(REPLACE(s10.x, N'  ', N' '), N'  ', N' '), N'  ', N' ')) s13;
 
-CREATE INDEX IX_TITLE_MAP_Anexo ON #TITLE_MAP(Anexo) INCLUDE (TitleHuman);
-
 --------------------------------------------------------------------------------
 -- [B.2] #ANEXO_ITEM + #ANEXO_AGG
 --------------------------------------------------------------------------------
 IF OBJECT_ID('tempdb..#ANEXO_ITEM') IS NOT NULL DROP TABLE #ANEXO_ITEM;
 SELECT DISTINCT
   ax.Chamado,
-  Item = COALESCE(tm.TitleHuman, REPLACE(ax.Anexo, @URL, N''))
+  Item = COALESCE(tm.TitleHuman, REPLACE(REPLACE(ax.Anexo, @URL, N''), @URL_SP, N''))
 INTO #ANEXO_ITEM
 FROM #AX_URL ax
 LEFT JOIN #TITLE_MAP tm

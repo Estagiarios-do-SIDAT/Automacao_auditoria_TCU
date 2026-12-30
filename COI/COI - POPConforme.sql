@@ -12,6 +12,7 @@ DECLARE @ToEpoch   int = DATEDIFF(SECOND, '1970-01-01', @To);
 DECLARE @COI varbinary(16) = 0x3C11B3A9EBCE5D498E2F7D7FF385F967;
 
 DECLARE @URL      nvarchar(200)  = N'https://contas.tcu.gov.br/wikiti/index.php?title=';
+DECLARE @URL_SP   nvarchar(200)  = N'https://tcucloud.sharepoint.com/sites/WikiTI/SitePages/';
 DECLARE @AnexoSep nvarchar(10)   = N'; ';
 
 --------------------------------------------------------------------------------
@@ -118,17 +119,17 @@ CREATE TABLE #AX_URL (
 IF @att_tbl IS NOT NULL AND OBJECT_ID('dbo.usp_lrel_attachments_requests') IS NOT NULL
 BEGIN
   DECLARE @selectAnexo nvarchar(max) =
-    N'CASE WHEN ' + @nameExpr + N' LIKE @URL + ''%'' THEN ' + @nameExpr + N' ELSE NULL END';
+    N'CASE WHEN ' + @nameExpr + N' LIKE @URL + ''%'' OR ' + @nameExpr + N' LIKE @URL_SP + ''%'' THEN ' + @nameExpr + N' ELSE NULL END';
 
   DECLARE @urlPred nvarchar(max) =
-    N'(' + @nameExpr + N' LIKE @URL + ''%''';
+    N'(' + @nameExpr + N' LIKE @URL + ''%'' OR ' + @nameExpr + N' LIKE @URL_SP + ''%''';
 
   IF @ltxtExpr <> N'NULL'
   BEGIN
     SET @selectAnexo =
-      N'COALESCE(' + @selectAnexo + N', CASE WHEN ' + @ltxtExpr + N' LIKE @URL + ''%'' THEN ' + @ltxtExpr + N' ELSE NULL END)';
+      N'COALESCE(' + @selectAnexo + N', CASE WHEN ' + @ltxtExpr + N' LIKE @URL + ''%'' OR ' + @ltxtExpr + N' LIKE @URL_SP + ''%'' THEN ' + @ltxtExpr + N' ELSE NULL END)';
     SET @urlPred =
-      @urlPred + N' OR (' + @ltxtExpr + N' LIKE @URL + ''%'')';
+      @urlPred + N' OR (' + @ltxtExpr + N' LIKE @URL + ''%'' OR ' + @ltxtExpr + N' LIKE @URL_SP + ''%'')';
   END
   SET @urlPred = @urlPred + N')';
 
@@ -162,18 +163,25 @@ BEGIN
 
   EXEC sp_executesql
     @sql,
-    N'@URL nvarchar(200)',
-    @URL=@URL;
+    N'@URL nvarchar(200), @URL_SP nvarchar(200)',
+    @URL=@URL, @URL_SP=@URL_SP;
 END;
+
+-- Links do SharePoint: remove parametros (?...), ancora (#...) e a extensao .aspx
+UPDATE #AX_URL
+SET Anexo = REPLACE(
+      LEFT(Anexo, LEN(@URL_SP) + PATINDEX('%[?#]%', SUBSTRING(Anexo, LEN(@URL_SP) + 1, 4000) + N'?') - 1),
+      N'.aspx', N'')
+WHERE Anexo LIKE @URL_SP + N'%';
 
 CREATE INDEX IX_AX_URL_Chamado ON #AX_URL(Chamado) INCLUDE (Anexo);
 
 --------------------------------------------------------------------------------
--- [B.1] #TITLE_MAP (preserva ñ e ó)
+-- [B.1] #TITLE_MAP (preserva ‚Äì e ‚Äî)
 --------------------------------------------------------------------------------
 IF OBJECT_ID('tempdb..#TITLE_MAP') IS NOT NULL DROP TABLE #TITLE_MAP;
 CREATE TABLE #TITLE_MAP (
-  Anexo      nvarchar(4000) COLLATE DATABASE_DEFAULT NOT NULL PRIMARY KEY,
+  Anexo      nvarchar(4000) COLLATE DATABASE_DEFAULT NOT NULL, -- sem PK/indice: link pode passar de 900 bytes
   TitleHuman nvarchar(4000) COLLATE DATABASE_DEFAULT NULL
 );
 
@@ -184,28 +192,28 @@ FROM #AX_URL ax;
 UPDATE tm
 SET TitleHuman = NULLIF(LTRIM(RTRIM(s13.x)), N'')
 FROM #TITLE_MAP tm
-CROSS APPLY (SELECT x = REPLACE(tm.Anexo, @URL, N'')) s0
+CROSS APPLY (SELECT x = REPLACE(REPLACE(tm.Anexo, @URL, N''), @URL_SP, N'')) s0
 CROSS APPLY (SELECT x = REPLACE(REPLACE(REPLACE(s0.x, N'+', N' '), N'_', N' '), N'%20', N' ')) s1
 CROSS APPLY (SELECT x = REPLACE(s1.x,  N'%2D', N'-')) s1h
 CROSS APPLY (SELECT x = REPLACE(s1h.x, N'%27', N'''')) s1i
-CROSS APPLY (SELECT x = REPLACE(s1i.x, N'%E2%80%93', N'ñ')) s1j
-CROSS APPLY (SELECT x = REPLACE(s1j.x, N'%E2%80%94', N'ó')) s1k
+CROSS APPLY (SELECT x = REPLACE(s1i.x, N'%E2%80%93', N'‚Äì')) s1j
+CROSS APPLY (SELECT x = REPLACE(s1j.x, N'%E2%80%94', N'‚Äî')) s1k
 CROSS APPLY (SELECT x = REPLACE(REPLACE(s1k.x, N'%E2%80%9C', N'"'), N'%E2%80%9D', N'"')) s1l
 CROSS APPLY (SELECT x = REPLACE(REPLACE(s1l.x, N'%E2%80%98', N''''), N'%E2%80%99', N'''')) s1m
 
-CROSS APPLY (SELECT x = REPLACE(REPLACE(REPLACE(REPLACE(s1m.x, N'%C3%A1', N'·'), N'%C3%A0', N'‡'), N'%C3%A2', N'‚'), N'%C3%A3', N'„')) s2
-CROSS APPLY (SELECT x = REPLACE(REPLACE(REPLACE(REPLACE(s2.x,  N'%C3%81', N'¡'), N'%C3%80', N'¿'), N'%C3%82', N'¬'), N'%C3%83', N'√')) s3
-CROSS APPLY (SELECT x = REPLACE(REPLACE(REPLACE(s3.x,  N'%C3%A9', N'È'), N'%C3%AA', N'Í'), N'%C3%A8', N'Ë')) s4
-CROSS APPLY (SELECT x = REPLACE(REPLACE(REPLACE(s4.x,  N'%C3%89', N'…'), N'%C3%8A', N' '), N'%C3%88', N'»')) s5
-CROSS APPLY (SELECT x = REPLACE(REPLACE(REPLACE(REPLACE(s5.x, N'%C3%AD', N'Ì'), N'%C3%AC', N'Ï'), N'%C3%8D', N'Õ'), N'%C3%8C', N'Ã')) s6
+CROSS APPLY (SELECT x = REPLACE(REPLACE(REPLACE(REPLACE(s1m.x, N'%C3%A1', N'√°'), N'%C3%A0', N'√†'), N'%C3%A2', N'√¢'), N'%C3%A3', N'√£')) s2
+CROSS APPLY (SELECT x = REPLACE(REPLACE(REPLACE(REPLACE(s2.x,  N'%C3%81', N'√Å'), N'%C3%80', N'√Ä'), N'%C3%82', N'√Ç'), N'%C3%83', N'√É')) s3
+CROSS APPLY (SELECT x = REPLACE(REPLACE(REPLACE(s3.x,  N'%C3%A9', N'√©'), N'%C3%AA', N'√™'), N'%C3%A8', N'√®')) s4
+CROSS APPLY (SELECT x = REPLACE(REPLACE(REPLACE(s4.x,  N'%C3%89', N'√â'), N'%C3%8A', N'√ä'), N'%C3%88', N'√à')) s5
+CROSS APPLY (SELECT x = REPLACE(REPLACE(REPLACE(REPLACE(s5.x, N'%C3%AD', N'√≠'), N'%C3%AC', N'√¨'), N'%C3%8D', N'√ç'), N'%C3%8C', N'√å')) s6
 
 CROSS APPLY (SELECT x = REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(s6.x,
-    N'%C3%B3', N'Û'), N'%C3%B4', N'Ù'), N'%C3%B5', N'ı'), N'%C3%B2', N'Ú'),
-    N'%C3%93', N'”'), N'%C3%94', N'‘'), N'%C3%95', N'’'), N'%C3%92', N'“')) s7
+    N'%C3%B3', N'√≥'), N'%C3%B4', N'√¥'), N'%C3%B5', N'√µ'), N'%C3%B2', N'√≤'),
+    N'%C3%93', N'√ì'), N'%C3%94', N'√î'), N'%C3%95', N'√ï'), N'%C3%92', N'√í')) s7
 
 CROSS APPLY (SELECT x = REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(s7.x,
-    N'%C3%BA', N'˙'), N'%C3%B9', N'˘'), N'%C3%9A', N'⁄'), N'%C3%99', N'Ÿ'),
-    N'%C3%A7', N'Á'), N'%C3%87', N'«')) s8
+    N'%C3%BA', N'√∫'), N'%C3%B9', N'√π'), N'%C3%9A', N'√ö'), N'%C3%99', N'√ô'),
+    N'%C3%A7', N'√ß'), N'%C3%87', N'√á')) s8
 
 CROSS APPLY (SELECT x = REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(s8.x,
     N'%28', N'('), N'%29', N')'), N'%2C', N','), N'%2F', N'/'), N'%3A', N':'), N'%3B', N';')) s9
@@ -221,15 +229,13 @@ CROSS APPLY (SELECT pCut =
 CROSS APPLY (SELECT x = CASE WHEN cut.pCut IS NOT NULL THEN LEFT(s9.x, cut.pCut - 1) ELSE s9.x END) s10
 CROSS APPLY (SELECT x = REPLACE(REPLACE(REPLACE(s10.x, N'  ', N' '), N'  ', N' '), N'  ', N' ')) s13;
 
-CREATE INDEX IX_TITLE_MAP_Anexo ON #TITLE_MAP(Anexo) INCLUDE (TitleHuman);
-
 --------------------------------------------------------------------------------
 -- [B.2] #ANEXO_ITEM + #ANEXO_AGG
 --------------------------------------------------------------------------------
 IF OBJECT_ID('tempdb..#ANEXO_ITEM') IS NOT NULL DROP TABLE #ANEXO_ITEM;
 SELECT DISTINCT
   ax.Chamado,
-  Item = COALESCE(tm.TitleHuman, REPLACE(ax.Anexo, @URL, N''))
+  Item = COALESCE(tm.TitleHuman, REPLACE(REPLACE(ax.Anexo, @URL, N''), @URL_SP, N''))
 INTO #ANEXO_ITEM
 FROM #AX_URL ax
 LEFT JOIN #TITLE_MAP tm
@@ -300,66 +306,66 @@ INSERT INTO #POP_LIST(ResumoFull, POPEsperado) VALUES
 (N'Atualizar lista suspensa', 'C159'),
 (N'Alterar Nomenclatura', 'C118'),
 (N'BI-ANALYTICS', 'C108'),
-(N'Backup - An·lise de Vulnerabilidades', 'D090'),
+(N'Backup - An√°lise de Vulnerabilidades', 'D090'),
 (N'Backup - Job Summary report', 'D083'),
-(N'Backup - ManutenÁ„o no banco de dados SQL do Commvault com DBmaintenance', 'D140'),
+(N'Backup - Manuten√ß√£o no banco de dados SQL do Commvault com DBmaintenance', 'D140'),
 (N'Backup - Realizar limpeza de ciclos presos em Storage Policy', 'D158'),
-(N'Backup - Revis„o das Disk Libraries', 'D137'),
-(N'Backup - Rotina Di·ria - Gerar relatÛrio de jobs suspensos e killed', 'D147'),
-(N'Backup - Rotina Mensal - Efetuar a verificaÁ„o de todas as mÌdias Appendable', 'D129'),
-(N'Backup - Rotina Semanal- Gerar relatÛrio de modificaÁıes semanais', 'D151'),
+(N'Backup - Revis√£o das Disk Libraries', 'D137'),
+(N'Backup - Rotina Di√°ria - Gerar relat√≥rio de jobs suspensos e killed', 'D147'),
+(N'Backup - Rotina Mensal - Efetuar a verifica√ß√£o de todas as m√≠dias Appendable', 'D129'),
+(N'Backup - Rotina Semanal- Gerar relat√≥rio de modifica√ß√µes semanais', 'D151'),
 (N'Backup - Storage Information Report - Media Information report', 'D063'),
-(N'Backup Commvault - Cofreamento di·rio, ciclo de backup', 'C031'),
+(N'Backup Commvault - Cofreamento di√°rio, ciclo de backup', 'C031'),
 (N'Biometria', 'C144'),
 (N'Blackout', 'C078'),
 (N'Casa - Recolhimento de Itens Armazenados', 'C235'),
-(N'COI - Crise (Sala TÈcnica)', 'C212'),
-(N'COI - Rotina Mensal - AlteraÁ„o de senhas de contas utilizadas nos telıes do SIDAT', 'C201'),
-(N'COI - Rotina Mensal - Envio de Chamados "Em Teste na TI", "Em HomologaÁ„o pelo fiscal" e "Backlog Aberto"', 'C134'),
-(N'COI - Rotina Semanal - Envio de relatÛrios de chamados ativos de fornecedores que n„o utilizam o SDM', 'C227'),
-(N'COI - Rotina Semanal - RelatÛrio Semanal de IC''s criados', 'C147'),
-(N'COI - Rotina Semanal - InspeÁ„o no Datacenter e DCIM', 'C204'),
-(N'COI - Rotina Semanal - RelatÛrio de Chamados do Tipo Problema', 'C213'),
-(N'COI- Rotina Semanal - InspeÁ„o no Datacenter e DCIM', 'C204'),
+(N'COI - Crise (Sala T√©cnica)', 'C212'),
+(N'COI - Rotina Mensal - Altera√ß√£o de senhas de contas utilizadas nos tel√µes do SIDAT', 'C201'),
+(N'COI - Rotina Mensal - Envio de Chamados "Em Teste na TI", "Em Homologa√ß√£o pelo fiscal" e "Backlog Aberto"', 'C134'),
+(N'COI - Rotina Semanal - Envio de relat√≥rios de chamados ativos de fornecedores que n√£o utilizam o SDM', 'C227'),
+(N'COI - Rotina Semanal - Relat√≥rio Semanal de IC''s criados', 'C147'),
+(N'COI - Rotina Semanal - Inspe√ß√£o no Datacenter e DCIM', 'C204'),
+(N'COI - Rotina Semanal - Relat√≥rio de Chamados do Tipo Problema', 'C213'),
+(N'COI- Rotina Semanal - Inspe√ß√£o no Datacenter e DCIM', 'C204'),
 (N'Comissionamento', 'C238'),
-(N'Comissionamento LÛgico de Host', 'C094'),
+(N'Comissionamento L√≥gico de Host', 'C094'),
 (N'Credenciamento', 'C144'),
 (N'Descomissionamento', 'C239'),
-(N'Descomissionar M·quina Virtual (VM)', 'C239'),
+(N'Descomissionar M√°quina Virtual (VM)', 'C239'),
 (N'Descredenciamento', 'C159'),
-(N'DesativaÁ„o de crach· do colaborador descredenciado', 'C159'),
+(N'Desativa√ß√£o de crach√° do colaborador descredenciado', 'C159'),
 (N'Embratel', 'C004'),
 (N'Embratel', 'C017'),
 (N'Fitas', 'C150'),
 (N'G4S', 'C061'),
 (N'G4S - Relogio', 'C061'),
-(N'Inativar Item de ConfiguraÁ„o', 'C065'),
-(N'Inserir MÌdias', 'C043'),
+(N'Inativar Item de Configura√ß√£o', 'C065'),
+(N'Inserir M√≠dias', 'C043'),
 (N'LCS', 'C149'),
-(N'LCS - Checklist Di·rio - ValidaÁ„o das principais funcionalidades do DCIM', 'TC011'),
-(N'LCS - Rotina Semanal - InspeÁ„o no Datacenter e DCIM', 'C219'),
-(N'LCS - Rotinas Semanal - Envio consolidado de relatÛrio de Health check do DCIM para o TCU', 'TC011'),
+(N'LCS - Checklist Di√°rio - Valida√ß√£o das principais funcionalidades do DCIM', 'TC011'),
+(N'LCS - Rotina Semanal - Inspe√ß√£o no Datacenter e DCIM', 'C219'),
+(N'LCS - Rotinas Semanal - Envio consolidado de relat√≥rio de Health check do DCIM para o TCU', 'TC011'),
 (N'lista de acesso permanente de acesso junto a SEGUR', 'C159'),
 (N'Passagem de turno', 'C021'),
-(N'Prazo de aquisiÁ„o de certificaÁ„o', 'C144'),
+(N'Prazo de aquisi√ß√£o de certifica√ß√£o', 'C144'),
 (N'Recebimento de Material no SIDAT', 'C221'),
-(N'Recolher crach·', 'C159'),
-(N'Remover MÌdias', 'C043'),
+(N'Recolher crach√°', 'C159'),
+(N'Remover M√≠dias', 'C043'),
 (N'Rotina Anual - Envio da Planilha de colaboradores para os fiscais', 'C232'),
-(N'Rotina Mensal ñ ConferÍncia da fila do SDM ìSetic/Diamb/Sidat - Infraestrutura de OperaÁ„o e CPD', 'C241'),
-(N'Rotina Mensal ñ ConferÍncia da fila do SDM ìSetid/Diamb/Sidat - Infraestrutura de OperaÁ„o e CPDî', 'C241'),
-(N'Rotinal Semanal COI - Checklist de Sa˙de do Desktop Virtual', 'C125'),
-(N'SubstituiÁ„o de VM', 'C167'),
-(N'Supress„o de alerta', 'C236'),
+(N'Rotina Mensal ‚Äì Confer√™ncia da fila do SDM ‚ÄúSetic/Diamb/Sidat - Infraestrutura de Opera√ß√£o e CPD', 'C241'),
+(N'Rotina Mensal ‚Äì Confer√™ncia da fila do SDM ‚ÄúSetid/Diamb/Sidat - Infraestrutura de Opera√ß√£o e CPD‚Äù', 'C241'),
+(N'Rotinal Semanal COI - Checklist de Sa√∫de do Desktop Virtual', 'C125'),
+(N'Substitui√ß√£o de VM', 'C167'),
+(N'Supress√£o de alerta', 'C236'),
 (N'Task', 'C108'),
 (N'Type: Job Management', 'C230'),
-(N'UtilizaÁ„o de CPU', 'D101'),
-(N'UtilizaÁ„o do Disco', 'D177'),
+(N'Utiliza√ß√£o de CPU', 'D101'),
+(N'Utiliza√ß√£o do Disco', 'D177'),
 (N'Vistoria no Ambiente do SIDAT', 'C023');
 
 DECLARE @Sinonimos TABLE (Canon nvarchar(4000) NOT NULL, Variante nvarchar(4000) NOT NULL);
-INSERT INTO @Sinonimos(Canon, Variante) VALUES (N'Inserir MÌdias',     N'Inserir MÌdia');
-INSERT INTO @Sinonimos(Canon, Variante) VALUES (N'Inserir MÌdias',     N'Inserir de MÌdia');
+INSERT INTO @Sinonimos(Canon, Variante) VALUES (N'Inserir M√≠dias',     N'Inserir M√≠dia');
+INSERT INTO @Sinonimos(Canon, Variante) VALUES (N'Inserir M√≠dias',     N'Inserir de M√≠dia');
 INSERT INTO @Sinonimos(Canon, Variante) VALUES (N'Comissionamento',    N'Comissionar');
 INSERT INTO @Sinonimos(Canon, Variante) VALUES (N'Descomissionamento', N'Descomissionar');
 
@@ -381,9 +387,9 @@ FROM (
 CREATE INDEX IX_PATTERNS_Text ON #PATTERNS(TextNoSpace) INCLUDE (POPEsperado);
 
 --------------------------------------------------------------------------------
--- [E] POP esperado (CLUNRSLV nao entra no calculo porque no COI È fixo C054)
---     BLINDAGEM NUMERICA: se o padr„o termina em dÌgito, o prÛximo caractere
---     n„o pode ser outro dÌgito (evita 2 casar com 200 etc.)
+-- [E] POP esperado (CLUNRSLV nao entra no calculo porque no COI √© fixo C054)
+--     BLINDAGEM NUMERICA: se o padr√£o termina em d√≠gito, o pr√≥ximo caractere
+--     n√£o pode ser outro d√≠gito (evita 2 casar com 200 etc.)
 --------------------------------------------------------------------------------
 IF OBJECT_ID('tempdb..#POP_EXPECT') IS NOT NULL DROP TABLE #POP_EXPECT;
 CREATE TABLE #POP_EXPECT (
@@ -435,8 +441,8 @@ FROM (SELECT DISTINCT Chamado FROM #POP_EXPECT) c;
 --------------------------------------------------------------------------------
 -- [F] SAIDA FINAL (COI)
 --     - CLUNRSLV => POPEsperadoNaLista = 'C054'
---     - REGRA: Anexo='--' => POPConfere='N√O'
---     - CLUNRSLV com anexo => valida C054 (SIM/N√O)
+--     - REGRA: Anexo='--' => POPConfere='N√ÉO'
+--     - CLUNRSLV com anexo => valida C054 (SIM/N√ÉO)
 --------------------------------------------------------------------------------
 SELECT
   b.ref_num AS Chamado,
@@ -444,8 +450,8 @@ SELECT
   COALESCE(a.Anexo, N'--') AS Anexo,
 
   CASE b.status_code
-    WHEN 'CL'       THEN N'Resolvido, concluÌdo'
-    WHEN 'CLUNRSLV' THEN N'N„o resolvido, fechado'
+    WHEN 'CL'       THEN N'Resolvido, conclu√≠do'
+    WHEN 'CLUNRSLV' THEN N'N√£o resolvido, fechado'
     ELSE b.status_code
   END AS [Status],
 
@@ -455,13 +461,13 @@ SELECT
   END AS POPEsperadoNaLista,
 
   CASE
-    WHEN COALESCE(a.Anexo, N'--') = N'--' THEN N'N√O'
+    WHEN COALESCE(a.Anexo, N'--') = N'--' THEN N'N√ÉO'
 
     WHEN b.status_code = 'CLUNRSLV' THEN
       CASE
         WHEN EXISTS (SELECT 1 FROM #POP_EXTRACT pe WHERE pe.Chamado = b.ref_num AND pe.POPcode = N'C054')
           THEN N'SIM'
-        ELSE N'N√O'
+        ELSE N'N√ÉO'
       END
 
     WHEN EXISTS (SELECT 1 FROM #POP_EXPECT ex WHERE ex.Chamado = b.ref_num)
@@ -481,7 +487,7 @@ SELECT
 
     WHEN EXISTS (SELECT 1 FROM #POP_EXPECT ex WHERE ex.Chamado = b.ref_num)
      AND EXISTS (SELECT 1 FROM #POP_EXTRACT pe WHERE pe.Chamado = b.ref_num)
-      THEN N'N√O'
+      THEN N'N√ÉO'
 
     ELSE N'N/A'
   END AS POPConfere

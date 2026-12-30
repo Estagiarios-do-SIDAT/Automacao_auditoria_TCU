@@ -33,7 +33,7 @@ Se quiser visualizar sobre a automação das devidas colunas citadas, clique no 
 
 📄 [Prioridade](Doc_Prioridade.litcoffee)✅
 
-📄 [POP Relacionado](Doc_Pop.litcoffee)
+📄 [POP Relacionado](#pop-relacionado)
 
 📄 [Chamados Filhos](Doc_filhos.litcoffee)
 
@@ -77,6 +77,37 @@ Automatizar a auditoria de chamados.
 
 ------------------------------------------------------------------------------------------------------------------
 
+## <a name="pop-relacionado"></a> 📄 POP Relacionado
+
+As consultas de POP verificam se o chamado tem o link do POP anexado e se ele corresponde ao POP esperado para o resumo do chamado. Há uma consulta por núcleo:
+
+- `A2B/A2B - POPConforme.sql`
+- `COI/COI - POPConforme.sql`
+- `NSTI SO/SO - POPConforme.sql`
+
+### URLs aceitas
+
+São considerados os anexos cujo link começa com uma destas URLs:
+
+| Variável | Origem | URL |
+|---|---|---|
+| `@URL` | Wiki antiga | `https://contas.tcu.gov.br/wikiti/index.php?title=` |
+| `@URL_SP` | SharePoint (WikiTI) | `https://tcucloud.sharepoint.com/sites/WikiTI/SitePages/` |
+
+As duas são mantidas para que os chamados com links da wiki antiga continuem sendo reconhecidos. Links em outro formato, como `https://tcucloud.sharepoint.com/:u:/r/sites/...`, não são reconhecidos.
+
+### Tratamento dos links do SharePoint
+
+Os parâmetros (`?...`), a âncora (`#...`) e a extensão `.aspx` são removidos antes da comparação. Assim, o nome do anexo fica legível e um trecho dos parâmetros não é confundido com o código do POP.
+
+### Observações
+
+- **Somente leitura:** as consultas não alteram os dados do banco `mdb`. Os comandos `INSERT`, `UPDATE`, `CREATE` e `DROP` atuam apenas em tabelas temporárias (`#`) e variáveis de tabela.
+- **Erro 1946 (limite de 900 bytes do índice):** ocorria na tabela `#TITLE_MAP` com links longos do SharePoint. Por isso, a coluna `Anexo` dessa tabela não tem chave primária nem índice.
+- **Codificação:** salve esses arquivos em UTF-8. Se aparecer `�` ao abrir um arquivo, não salve: reabra-o com a codificação correta (no VS Code, *Reopen with Encoding* > *Western (Windows 1252)*).
+
+----------------------------------------------------------
+
 ## <a name="contato"></a> 📞 Contato 
 
 <b>Teams</b>:
@@ -87,7 +118,7 @@ Automatizar a auditoria de chamados.
 ---
 
 (verificar)
-**Última atualização:** 06/03/2026  
+**Última atualização:** 30/12/2026  
 **Próxima revisão:** 09/03/2026
 
 > Este documento será atualizado conforme melhorias forem implementadas.
